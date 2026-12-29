@@ -2,9 +2,9 @@
  * updateContainerStream + updateAllContainersStream.
  *
  * Per-container pipeline: pull image, stop-if-running, remove,
- * `rebuild_container`, restart ONLY if the container was running before
- * AND rebuild_container did not already auto-restart it (checked via a
- * post-rebuild inspect diff), best-effort orphan-image removal.
+ * `rebuild_container` in the container's previous running/stopped state,
+ * start if it was running and the rebuild left it stopped, best-effort
+ * orphan-image removal.
  * Update-all resolves updatable targets via an injected lookup
  * (production wiring reads `/var/lib/docker/unraid-update-status.json`
  * and maps its image repo:tag keys onto container names) and runs the
@@ -80,12 +80,13 @@ export function __resetUpdateBusyForTests(): void {
 async function rebuildContainer(
   operationId: string,
   name: string,
+  running: boolean,
   runRebuildContainer: StreamedProcessRunner,
 ): Promise<void> {
   appendLine(operationId, `Running rebuild_container ${name}`);
   const result = await runRebuildContainer(
     REBUILD_CONTAINER_CLI,
-    [encodeURIComponent(name)],
+    [encodeURIComponent(name), running ? 'running' : 'stopped'],
     (line) => appendLine(operationId, line),
   );
   if (result.exitCode !== 0) {
@@ -274,7 +275,7 @@ async function updateOne(
   await pullImage(operationId, before.repository, dockerClient);
   if (before.wasRunning) await stopContainer(operationId, before.name, dockerClient);
   await removeContainer(operationId, before.name, dockerClient);
-  await rebuildContainer(operationId, before.name, runRebuildContainer);
+  await rebuildContainer(operationId, before.name, before.wasRunning, runRebuildContainer);
 
   try {
     const after = await inspectContainer(before.name, dockerClient);
