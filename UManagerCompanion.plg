@@ -422,7 +422,7 @@ Patches Unraid's GraphQL API to expose extra data and fix bugs the U-Manager mob
 <!-- Placeholder in the source repo; CI computes and injects the real SHA at
      release time (see .github/workflows/release.yml), same as the service
      bundle below. Keeps the committed .plg SHA-clean. -->
-<SHA256>9f6ddc899161fc889297c34244a7346e76f7b73a6db13090019e03120b6fc9d0</SHA256>
+<SHA256>024a60f04673180c9257b2c7d36626fced1635be0fd06d03fcee6db98ddcb3d9</SHA256>
 </FILE>
 
 <!-- The standalone GraphQL service bundle (esbuild-produced single-file CJS,
@@ -442,7 +442,7 @@ Patches Unraid's GraphQL API to expose extra data and fix bugs the U-Manager mob
 <!-- Placeholder in the source repo; CI injects the real SHA at release
      time, anchored on this FILE block so it cannot clobber the tarball's
      above. Keeps the committed .plg SHA-clean. -->
-<SHA256>66cfe72693795730244192fcb9fe32e8793d25365bde57c756ebcc9a8ec80a22</SHA256>
+<SHA256>5abc6f7652cd094933a0dc3299eb099535ac574344ecdd36ae2f38a119419961</SHA256>
 </FILE>
 
 <!-- Runs on install AND on every boot (Unraid replays plg install on boot).
