@@ -150,8 +150,13 @@ function pushTag(lines: string[], tag: string, value: string | undefined): void 
  * Renders the full `my-<Name>.xml` document. Tag order is FIXED. `<MyIP>`
  * is ALWAYS emitted (self-closed when empty, for on-disk format parity);
  * `<MyMAC>` is OMITTED ENTIRELY (not just self-closed) when absent.
+ * `unmanaged` holds raw elements to append, from readUnmanagedElements().
  */
-export function buildTemplateXml(input: DockerTemplateXmlInput, name: string): string {
+export function buildTemplateXml(
+  input: DockerTemplateXmlInput,
+  name: string,
+  unmanaged: readonly string[] = [],
+): string {
   const lines: string[] = [];
   lines.push('<?xml version="1.0"?>');
   lines.push('<Container version="2">');
@@ -173,8 +178,38 @@ export function buildTemplateXml(input: DockerTemplateXmlInput, name: string): s
   pushTag(lines, 'CPUset', input.cpuset);
   if (input.fixedMac) pushTag(lines, 'MyMAC', input.fixedMac);
   for (const config of input.configs) lines.push(`  ${configToXml(config)}`);
+  for (const element of unmanaged) lines.push(`  ${element}`);
   lines.push('</Container>');
   return `${lines.join('\n')}\n`;
+}
+
+const MANAGED_TAGS = new Set([
+  'Name',
+  'Repository',
+  'Registry',
+  'Network',
+  'MyIP',
+  'Shell',
+  'Privileged',
+  'Support',
+  'Project',
+  'ReadMe',
+  'Overview',
+  'WebUI',
+  'Icon',
+  'ExtraParams',
+  'PostArgs',
+  'CPUset',
+  'MyMAC',
+  'Config',
+]);
+
+/** Raw top-level elements buildTemplateXml does not write, such as
+ * ExtraNetworks, Memory or Tailscale*, so an edit can carry them over. */
+export function readUnmanagedElements(xml: string): string[] {
+  const body = xml.replace(/<!--[\s\S]*?-->/g, '').match(/<Container\b[^>]*>([\s\S]*)<\/Container>/)?.[1] ?? '';
+  const elements = body.matchAll(/<([A-Za-z_][\w.-]*)(?:\s[^>]*?)?(?:\/>|>[\s\S]*?<\/\1>)/g);
+  return [...elements].filter(([, tag]) => !MANAGED_TAGS.has(tag!)).map(([element]) => element);
 }
 
 const CONFIG_TYPES = new Set<string>(['Path', 'Port', 'Variable', 'Label', 'Device']);

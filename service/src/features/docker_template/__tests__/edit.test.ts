@@ -327,6 +327,41 @@ describe('editDockerTemplate', () => {
     });
   });
 
+  it('keeps the settings the edit form does not manage', async () => {
+    const writeTemplateFile = vi.fn<WriteTemplateFile>().mockResolvedValue(undefined);
+    const prior = [
+      '<?xml version="1.0"?>',
+      '<Container version="2">',
+      '  <Name>plex</Name>',
+      '  <Repository>old/image</Repository>',
+      '  <ExtraNetworks>media,proxy</ExtraNetworks>',
+      '  <Memory>2g</Memory>',
+      '  <TailscaleEnabled>true</TailscaleEnabled>',
+      '  <Config Name="Old" Target="OLD" Type="Variable">1</Config>',
+      '</Container>',
+    ].join('\n');
+
+    const op = editDockerTemplate(baseInput, {
+      dockerClient: makeFakeDockerClient(),
+      runRebuildContainer: makeFakeRebuild(),
+      writeTemplateFile,
+      readTemplateFile: vi.fn().mockResolvedValue(prior),
+      audit: makeFakeAudit(),
+      caller: { id: 'u1', name: 'admin' },
+    });
+
+    await vi.waitFor(() => {
+      expect(getSnapshot(op.id)?.status).toBe('SUCCEEDED');
+    });
+    const written = writeTemplateFile.mock.calls[0]![1];
+    expect(written).toContain('<ExtraNetworks>media,proxy</ExtraNetworks>');
+    expect(written).toContain('<Memory>2g</Memory>');
+    expect(written).toContain('<TailscaleEnabled>true</TailscaleEnabled>');
+    expect(written.match(/<Repository>/g)).toHaveLength(1);
+    expect(written).not.toContain('old/image');
+    expect(written).not.toContain('Name="Old"');
+  });
+
   it('rejects a name mismatch synchronously without any side effect', () => {
     expect(() =>
       editDockerTemplate(
