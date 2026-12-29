@@ -3,7 +3,7 @@
 <!ENTITY name "u-manager-companion">
 <!ENTITY displayName "U-Manager Companion">
 <!ENTITY author "jandrop">
-<!ENTITY version "2026.10.12.1">
+<!ENTITY version "2026.12.29.1">
 <!ENTITY plgdir "/boot/config/plugins/&name;">
 <!ENTITY github "jandrop/u-manager-companion">
 <!ENTITY pluginURL "https://github.com/&github;/releases/latest/download/UManagerCompanion.plg">
@@ -15,6 +15,17 @@
 
 <CHANGES>
 <![CDATA[
+###2026.12.29.1
+- Updating or editing a container from U-Manager now leaves it as it was.
+  Stopped containers stay stopped and running ones stay running, whatever
+  their autostart setting.
+- Fixed containers losing their additional networks after an update or edit.
+- Fixed edits removing template settings the app does not show, such as the
+  memory limit, Tailscale options and category. Settings already removed by
+  an earlier edit have to be set again in Unraid.
+- Fixed the companion's own install showing as in progress in U-Manager
+  after it had finished.
+
 ###2026.10.12.1
 - Fixed containers with Tailscale enabled not starting their app after
   being updated or edited from U-Manager.
