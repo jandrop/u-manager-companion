@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditLogger } from '../../../audit.js';
-import type { DockerClient } from '../../../platform/docker-client.js';
+import type { DockerClient, DockerContainerInspect } from '../../../platform/docker-client.js';
 import type { StreamedProcessRunner } from '../../../platform/process-runner.js';
 import { getSnapshot } from '../../../operations/registry.js';
 import { editDockerTemplate, type WriteTemplateFile } from '../edit.js';
@@ -198,12 +198,12 @@ describe('editDockerTemplate', () => {
     });
     expect(runRebuildContainer).toHaveBeenCalledWith(
       '/usr/local/emhttp/plugins/u-manager-companion/rebuild_container_ts.php',
-      ['plex'],
+      ['plex', 'running'],
       expect.any(Function),
     );
   });
 
-  it('does not call start() after rebuild -- rebuild_container handles autostart, calling start() would resurrect a stopped container', async () => {
+  it('does not call start() after rebuild -- rebuild_container already leaves the container in the requested state', async () => {
     const start = vi.fn();
     const dockerClient = makeFakeDockerClient({
       getContainer: vi.fn(() => ({
@@ -262,6 +262,68 @@ describe('editDockerTemplate', () => {
 
     await vi.waitFor(() => {
       expect(getSnapshot(op.id)?.status).toBe('SUCCEEDED');
+    });
+  });
+
+  describe('container state after an edit', () => {
+    async function editWith(inspect: () => Promise<unknown>) {
+      const events: string[] = [];
+      const runRebuildContainer: StreamedProcessRunner = vi.fn(async () => {
+        events.push('rebuild');
+        return { exitCode: 0 };
+      });
+      const dockerClient = makeFakeDockerClient({
+        getContainer: vi.fn(() => ({
+          start: vi.fn(async () => void events.push('start')),
+          stop: vi.fn(async () => void events.push('stop')),
+          remove: vi.fn(async () => void events.push('remove')),
+          inspect: vi.fn(async () => {
+            events.push('inspect');
+            return (await inspect()) as DockerContainerInspect;
+          }),
+        })),
+      });
+      const op = editDockerTemplate(baseInput, {
+        dockerClient,
+        runRebuildContainer,
+        writeTemplateFile: vi.fn().mockResolvedValue(undefined),
+        readTemplateFile: makeFakeReadTemplateFile(),
+        audit: makeFakeAudit(),
+        caller: { id: 'u1', name: 'admin' },
+      });
+      await vi.waitFor(() => {
+        expect(getSnapshot(op.id)?.status).not.toBe('RUNNING');
+      });
+      return {
+        events,
+        status: getSnapshot(op.id)?.status,
+        rebuildArgs: vi.mocked(runRebuildContainer).mock.calls[0]?.[1],
+      };
+    }
+
+    it.each([
+      { running: true, state: 'running' },
+      { running: false, state: 'stopped' },
+    ])('rebuilds a $state container as $state', async ({ running, state }) => {
+      const result = await editWith(async () => ({ State: { Running: running } }));
+
+      expect(result.status).toBe('SUCCEEDED');
+      expect(result.rebuildArgs).toEqual(['plex', state]);
+      expect(result.events).toEqual(['inspect', 'stop', 'remove', 'rebuild']);
+    });
+
+    it('leaves the state to the autostart list when the container no longer exists', async () => {
+      const result = await editWith(() => Promise.reject({ statusCode: 404 }));
+
+      expect(result.status).toBe('SUCCEEDED');
+      expect(result.rebuildArgs).toEqual(['plex']);
+    });
+
+    it('fails before touching the container when its state cannot be read', async () => {
+      const result = await editWith(() => Promise.reject(new Error('socket closed')));
+
+      expect(result.status).toBe('FAILED');
+      expect(result.events).toEqual(['inspect']);
     });
   });
 

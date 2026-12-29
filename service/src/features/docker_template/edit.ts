@@ -4,11 +4,8 @@
  * Stops the existing container, removes it, overwrites my-<Name>.xml,
  * pulls ONLY if the image is missing locally (never a stealth update --
  * `updateContainerStream` is the unconditional-pull mutation), then
- * rebuilds via rebuild_container. Deliberately does NOT call `.start()`
- * afterward: rebuild_container itself preserves autostart behavior (stops
- * the new container if the old one wasn't in Unraid's autostart list), so
- * calling start() unconditionally would resurrect a container the user
- * had intentionally stopped.
+ * rebuilds via rebuild_container in the container's previous
+ * running/stopped state.
  *
  * There is no cosmetic log-line rendering of the equivalent `docker run`
  * command here (see edit.test.ts's module doc) -- it has no functional
@@ -50,6 +47,16 @@ export interface EditDockerTemplateDeps {
 
 function templatePath(name: string): string {
   return `${TEMPLATES_USER_DIR}/my-${name}.xml`;
+}
+
+/** Undefined when the container no longer exists. */
+async function readRunning(name: string, dockerClient: DockerClient): Promise<boolean | undefined> {
+  try {
+    return (await dockerClient.getContainer(name).inspect()).State.Running;
+  } catch (error) {
+    if (isDockerApiError(error) && error.statusCode === 404) return undefined;
+    throw error;
+  }
 }
 
 async function stopContainer(
@@ -117,11 +124,13 @@ async function pullImageIfMissing(
 async function rebuildContainer(
   operationId: string,
   name: string,
+  running: boolean | undefined,
   runRebuildContainer: StreamedProcessRunner,
 ): Promise<void> {
+  const state = running === undefined ? [] : [running ? 'running' : 'stopped'];
   const result = await runRebuildContainer(
     REBUILD_CONTAINER_CLI,
-    [encodeURIComponent(name)],
+    [encodeURIComponent(name), ...state],
     (line) => appendLine(operationId, line),
   );
   if (result.exitCode !== 0) {
@@ -155,6 +164,7 @@ async function runUpdate(
   name: string,
   deps: EditDockerTemplateDeps,
 ): Promise<void> {
+  const running = await readRunning(name, deps.dockerClient);
   await stopContainer(operationId, name, deps.dockerClient);
   await removeContainer(operationId, name, deps.dockerClient);
 
@@ -168,9 +178,7 @@ async function runUpdate(
   appendLine(operationId, `Wrote template ${templatePath(name)}`);
 
   await pullImageIfMissing(operationId, input.repository, deps.dockerClient);
-  await rebuildContainer(operationId, name, deps.runRebuildContainer);
-
-  // Deliberately no start() call here -- see module doc.
+  await rebuildContainer(operationId, name, running, deps.runRebuildContainer);
   succeedOperation(operationId);
 }
 
