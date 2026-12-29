@@ -1,8 +1,10 @@
 #!/usr/bin/php -q
 <?
-/* Unraid's rebuild_container plus the ORG_ENTRYPOINT/ORG_CMD injection its
- * update_container does for TailscaleEnabled templates; without them the
- * Tailscale hook never starts the app. */
+/* Unraid's rebuild_container plus what only its update_container does: the
+ * additional networks, the WireGuard route and, for TailscaleEnabled templates,
+ * the ORG_ENTRYPOINT/ORG_CMD the Tailscale hook needs to start the app.
+ * Usage: rebuild_container_ts.php <name> [running|stopped]
+ * Without a state, the autostart list decides whether it stays running. */
 $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 require_once "$docroot/plugins/dynamix.docker.manager/include/DockerClient.php";
 $DockerClient = new DockerClient();
@@ -27,8 +29,15 @@ if (getXmlVal($xml, 'TailscaleEnabled') == 'true') {
     exec('/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker rm ' . escapeshellarg($name));
 }
 
-execCommand(str_replace('/docker create ','/docker run -d ',$cmd),false);
-if (!in_array($name,$start)) stopContainer($name,false,false);
+$state = $argv[2] ?? '';
+if ($state != 'stopped') $cmd = str_replace('/docker create ','/docker run -d ',$cmd);
+$created = execCommand($cmd,false);
+// These helpers do not exist in every supported Unraid version.
+if ($created && function_exists('connectExtraNetworks') && !connectExtraNetworks($name, getXmlVal($xml, 'ExtraNetworks'), getXmlVal($xml, 'Network'))) {
+    echo "Could not connect one or more additional networks\n";
+}
+if ($state == 'running' && function_exists('addRoute')) addRoute($name);
+if (!$state && !in_array($name,$start)) stopContainer($name,false,false);
 $DockerClient->flushCaches();
 $new = $DockerClient->getImageID($repository);
 if ($old && $old != $new) removeImage($old,false);

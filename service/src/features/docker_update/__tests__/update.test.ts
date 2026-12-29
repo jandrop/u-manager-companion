@@ -210,7 +210,7 @@ describe('updateContainerStream', () => {
     });
     expect(runRebuildContainer).toHaveBeenCalledWith(
       '/usr/local/emhttp/plugins/u-manager-companion/rebuild_container_ts.php',
-      ['plex'],
+      ['plex', 'running'],
       expect.any(Function),
     );
   });
@@ -308,14 +308,80 @@ describe('updateAllContainersStream', () => {
     });
     expect(runRebuildContainer).toHaveBeenCalledWith(
       '/usr/local/emhttp/plugins/u-manager-companion/rebuild_container_ts.php',
-      ['plex'],
+      ['plex', 'running'],
       expect.any(Function),
     );
     expect(runRebuildContainer).toHaveBeenCalledWith(
       '/usr/local/emhttp/plugins/u-manager-companion/rebuild_container_ts.php',
-      ['sonarr'],
+      ['sonarr', 'running'],
       expect.any(Function),
     );
+  });
+});
+
+describe('container state after an update', () => {
+  const states = [
+    { running: true, state: 'running' },
+    { running: false, state: 'stopped' },
+  ];
+
+  function makeContainer(running: boolean) {
+    return {
+      start: vi.fn().mockResolvedValue(undefined),
+      stop: vi.fn().mockResolvedValue(undefined),
+      remove: vi.fn().mockResolvedValue(undefined),
+      inspect: vi.fn().mockResolvedValue(makeContainerInspect({ State: { Running: running } })),
+    };
+  }
+
+  it.each(states)('single update rebuilds a $state container as $state', async ({ running, state }) => {
+    const container = makeContainer(running);
+    const runRebuildContainer = makeFakeRebuild();
+
+    const op = updateContainerStream('plex', {
+      dockerClient: makeFakeDockerClient({ getContainer: vi.fn(() => container) }),
+      runRebuildContainer,
+      audit: makeFakeAudit(),
+      caller: { id: 'u1', name: 'admin' },
+      updateStatusPath,
+      dockerWebuiInfoPath,
+    });
+
+    await vi.waitFor(() => {
+      expect(getSnapshot(op.id)?.status).toBe('SUCCEEDED');
+    });
+    expect(runRebuildContainer).toHaveBeenCalledWith(expect.any(String), ['plex', state], expect.any(Function));
+    expect(container.start).not.toHaveBeenCalled();
+  });
+
+  it('update-all rebuilds each container in its own previous state', async () => {
+    const containers: Record<string, ReturnType<typeof makeContainer>> = {
+      plex: makeContainer(true),
+      sonarr: makeContainer(false),
+    };
+    containers['sonarr']!.inspect.mockResolvedValue(
+      makeContainerInspect({ Name: '/sonarr', State: { Running: false } }),
+    );
+    const runRebuildContainer = makeFakeRebuild();
+
+    const op = updateAllContainersStream({
+      dockerClient: makeFakeDockerClient({ getContainer: vi.fn((name: string) => containers[name]!) }),
+      runRebuildContainer,
+      listUpdatableContainerNames: vi.fn().mockResolvedValue(['plex', 'sonarr']),
+      audit: makeFakeAudit(),
+      caller: { id: 'u1', name: 'admin' },
+      updateStatusPath,
+      dockerWebuiInfoPath,
+    });
+
+    await vi.waitFor(() => {
+      expect(getSnapshot(op.id)?.status).toBe('SUCCEEDED');
+    });
+    expect(vi.mocked(runRebuildContainer).mock.calls.map((call) => call[1])).toEqual([
+      ['plex', 'running'],
+      ['sonarr', 'stopped'],
+    ]);
+    expect(containers['sonarr']!.start).not.toHaveBeenCalled();
   });
 });
 

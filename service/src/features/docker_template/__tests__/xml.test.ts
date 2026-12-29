@@ -3,6 +3,7 @@ import {
   buildTemplateXml,
   configToXml,
   parseTemplateXml,
+  readUnmanagedElements,
   sanitiseContainerName,
   type DockerConfigEntry,
   type DockerTemplateXmlInput,
@@ -244,5 +245,31 @@ describe('parseTemplateXml (round-trip with buildTemplateXml)', () => {
 
     const withoutTag = '<?xml version="1.0"?>\n<Container version="2">\n  <Name>plex</Name>\n</Container>';
     expect(parseTemplateXml(withoutTag).fixedIp).toBeNull();
+  });
+});
+
+describe('readUnmanagedElements', () => {
+  it('returns only the elements buildTemplateXml does not write, verbatim', () => {
+    const managed = buildTemplateXml(
+      {
+        repository: 'r',
+        fixedMac: '02:42:ac:11:00:02',
+        configs: [{ name: 'Media', target: '/media', type: 'Path', value: '/mnt/<Memory>x</Memory>' }],
+      },
+      'plex',
+    );
+    const extra = [
+      '<ExtraNetworks/>',
+      '<Requires>a &amp; b</Requires>',
+      '<Data>\n    <Volume><Name>nested</Name></Volume>\n  </Data>',
+    ];
+    const xml = managed.replace('</Container>', `  <!-- <Memory>1g</Memory> -->\n  ${extra.join('\n  ')}\n</Container>`);
+
+    expect(readUnmanagedElements(managed)).toEqual([]);
+    expect(readUnmanagedElements(xml)).toEqual(extra);
+  });
+
+  it('returns nothing for a document without a container', () => {
+    expect(readUnmanagedElements('')).toEqual([]);
   });
 });

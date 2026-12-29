@@ -10,18 +10,9 @@ def log(msg: str) -> None:
 
 
 def restart_api() -> None:
-    # Defer + detach the SIGTERM so any in-flight GraphQL request — in
-    # particular the `installPlugin` mutation that triggered this patch
-    # run — has time to return to the client before the API process
-    # dies. The mobile app polls install progress every 2s, and the
-    # operation state lives in unraid-api memory; killing the process
-    # synchronously here would leave the install sheet hanging on
-    # "Installing…" forever, because the restarted unraid-api has no
-    # record of the operationId.
-    #
-    # start_new_session puts the helper in its own process group so it
-    # survives unraid-api's death; the shell exits as soon as pkill
-    # fires.
+    # unraid-api keeps the installPlugin state in memory and marks it finished
+    # only once the installer's output closes, so the restart must come later
+    # and the helper must not inherit that output.
     try:
         subprocess.Popen(
             [
@@ -29,6 +20,9 @@ def restart_api() -> None:
                 "-c",
                 "sleep 5; pkill -TERM -f 'node /usr/local/unraid-api'",
             ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
         log("scheduled unraid-api restart in 5s")

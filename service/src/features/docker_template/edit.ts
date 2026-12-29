@@ -4,11 +4,9 @@
  * Stops the existing container, removes it, overwrites my-<Name>.xml,
  * pulls ONLY if the image is missing locally (never a stealth update --
  * `updateContainerStream` is the unconditional-pull mutation), then
- * rebuilds via rebuild_container. Deliberately does NOT call `.start()`
- * afterward: rebuild_container itself preserves autostart behavior (stops
- * the new container if the old one wasn't in Unraid's autostart list), so
- * calling start() unconditionally would resurrect a container the user
- * had intentionally stopped.
+ * rebuilds via rebuild_container in the container's previous
+ * running/stopped state. Template settings the input does not cover are
+ * carried over from the saved template.
  *
  * There is no cosmetic log-line rendering of the equivalent `docker run`
  * command here (see edit.test.ts's module doc) -- it has no functional
@@ -28,7 +26,7 @@ import {
 import type { AuditCaller, AuditLogger } from '../../audit.js';
 import { isDockerApiError, type DockerClient } from '../../platform/docker-client.js';
 import type { StreamedProcessRunner } from '../../platform/process-runner.js';
-import { buildTemplateXml, parseTemplateXml, sanitiseContainerName, type DockerTemplateXmlInput } from './xml.js';
+import { buildTemplateXml, parseTemplateXml, readUnmanagedElements, sanitiseContainerName, type DockerTemplateXmlInput } from './xml.js';
 import { DOCKER_INSTALL_CHANNEL_PREFIX, REBUILD_CONTAINER_CLI, TEMPLATES_USER_DIR } from './install.js';
 import type { DockerInstallSubject } from './install.js';
 import { isEnoent, type ReadTemplateFile } from './read-template.js';
@@ -50,6 +48,16 @@ export interface EditDockerTemplateDeps {
 
 function templatePath(name: string): string {
   return `${TEMPLATES_USER_DIR}/my-${name}.xml`;
+}
+
+/** Undefined when the container no longer exists. */
+async function readRunning(name: string, dockerClient: DockerClient): Promise<boolean | undefined> {
+  try {
+    return (await dockerClient.getContainer(name).inspect()).State.Running;
+  } catch (error) {
+    if (isDockerApiError(error) && error.statusCode === 404) return undefined;
+    throw error;
+  }
 }
 
 async function stopContainer(
@@ -117,11 +125,13 @@ async function pullImageIfMissing(
 async function rebuildContainer(
   operationId: string,
   name: string,
+  running: boolean | undefined,
   runRebuildContainer: StreamedProcessRunner,
 ): Promise<void> {
+  const state = running === undefined ? [] : [running ? 'running' : 'stopped'];
   const result = await runRebuildContainer(
     REBUILD_CONTAINER_CLI,
-    [encodeURIComponent(name)],
+    [encodeURIComponent(name), ...state],
     (line) => appendLine(operationId, line),
   );
   if (result.exitCode !== 0) {
@@ -129,23 +139,21 @@ async function rebuildContainer(
   }
 }
 
-/** Reads the on-disk template's fixedIp to preserve it when the caller
- * omits one. Never throws -- by the time this runs the container has
- * already been stopped and removed, so a read failure must degrade to
- * "treat as absent" rather than fail the whole edit. */
-async function readPriorFixedIp(
+/** Empty when there is no saved template. Never throws -- by the time this
+ * runs the container has already been stopped and removed, so a read failure
+ * must degrade to "treat as absent" rather than fail the whole edit. */
+async function readPriorTemplate(
   operationId: string,
   name: string,
   deps: EditDockerTemplateDeps,
-): Promise<string | null> {
+): Promise<string> {
   try {
-    const xml = await deps.readTemplateFile(templatePath(name));
-    return parseTemplateXml(xml).fixedIp;
+    return await deps.readTemplateFile(templatePath(name));
   } catch (error) {
     if (!isEnoent(error)) {
-      appendLine(operationId, `Could not read prior fixed IP for '${name}' -- proceeding without it`);
+      appendLine(operationId, `Could not read the saved template for '${name}' -- its fixed IP and extra settings are lost`);
     }
-    return null;
+    return '';
   }
 }
 
@@ -155,22 +163,22 @@ async function runUpdate(
   name: string,
   deps: EditDockerTemplateDeps,
 ): Promise<void> {
+  const running = await readRunning(name, deps.dockerClient);
   await stopContainer(operationId, name, deps.dockerClient);
   await removeContainer(operationId, name, deps.dockerClient);
 
-  const priorFixedIp = await readPriorFixedIp(operationId, name, deps);
-  const effectiveFixedIp = input.fixedIp || priorFixedIp || undefined;
+  const priorXml = await readPriorTemplate(operationId, name, deps);
+  const effectiveFixedIp = input.fixedIp || parseTemplateXml(priorXml).fixedIp || undefined;
   const xml = buildTemplateXml(
     effectiveFixedIp ? { ...input, fixedIp: effectiveFixedIp } : input,
     name,
+    readUnmanagedElements(priorXml),
   );
   await deps.writeTemplateFile(name, xml);
   appendLine(operationId, `Wrote template ${templatePath(name)}`);
 
   await pullImageIfMissing(operationId, input.repository, deps.dockerClient);
-  await rebuildContainer(operationId, name, deps.runRebuildContainer);
-
-  // Deliberately no start() call here -- see module doc.
+  await rebuildContainer(operationId, name, running, deps.runRebuildContainer);
   succeedOperation(operationId);
 }
 
